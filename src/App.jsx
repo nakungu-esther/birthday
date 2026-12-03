@@ -10,13 +10,65 @@ const INITIAL_FORM = {
 };
 
 const IMAGES = [
-  { src: "/images/LOVE.jpg", alt: "Esther" },
-  { src: "/images/TT.jpg", alt: "Esther" },
-  { src: "/images/RR.jpg", alt: "Esther" },
+  { src: "/images/image2.jpg", alt: "Esther" },
+  { src: "/images/image.jpg", alt: "Esther" },
+  { src: "/images/image3.jpg", alt: "Esther" },
   { src: "/images/UU.jpg", alt: "Esther" },
   { src: "/images/YY.jpg", alt: "Esther" },
   { src: "/images/OO.jpg", alt: "Esther" },
 ];
+
+// Cover video
+const VIDEO_SRC = "/images/esther.mp4";
+// Photo shown while the video loads, and as a fallback if it fails
+const COVER_POSTER = "/images/LOVE.jpg";
+
+// Music file: public/music/birthday-song.mp3
+const MUSIC_SRC = "/music/birthday-song.mp3";
+
+const EVENT_DATE = "December 14th, 2026";
+const EVENT_TIME = "7:00 PM";
+const VENUE = "Naayab, Makerere";
+const DRESS_CODE = "Rainbow Colors";
+const FOOD_NOTE = "Eats & drinks are on the guests";
+
+// Put the menu PDF at public/menu/nayaab-menu.pdf
+const MENU_URL = "/menu/nayaab-menu.pdf";
+
+const RAINBOW = [
+  "#ef4444", // red
+  "#f97316", // orange
+  "#facc15", // yellow
+  "#22c55e", // green
+  "#3b82f6", // blue
+  "#6366f1", // indigo
+  "#a855f7", // violet
+];
+
+// Checks the music URL and returns a human-readable reason it is failing
+// (or null if the file looks fine).
+async function diagnoseMusicFile() {
+  try {
+    const response = await fetch(MUSIC_SRC, { method: "GET", cache: "no-store" });
+    const type = (response.headers.get("content-type") || "").toLowerCase();
+
+    if (!response.ok) {
+      return `Music file not found (HTTP ${response.status}). Put it at public/music/birthday-song.mp3`;
+    }
+
+    if (type.includes("text/html")) {
+      return "The server returned a web page instead of an MP3. The file is missing from public/music (or is named birthday-song.mp3.mp3). Restart the dev server after adding it.";
+    }
+
+    if (!type.includes("audio") && !type.includes("octet-stream")) {
+      return `The file is being served as "${type}", not audio. Make sure it is a real MP3.`;
+    }
+
+    return null;
+  } catch (error) {
+    return "Could not reach the music file. Is the dev server running?";
+  }
+}
 
 export default function App() {
   const [bookOpen, setBookOpen] = useState(false);
@@ -38,26 +90,14 @@ export default function App() {
   const popupTimerRef = useRef(null);
 
   useEffect(() => {
-    const audio = new Audio("/music/birthday-song.mp3");
-
-    audio.loop = true;
-    audio.volume = 0.5;
-    audioRef.current = audio;
-
-    const handlePlay = () => setIsPlaying(true);
-    const handlePause = () => setIsPlaying(false);
-
-    audio.addEventListener("play", handlePlay);
-    audio.addEventListener("pause", handlePause);
+    const audio = audioRef.current;
+    if (audio) {
+      audio.volume = 0.5;
+    }
 
     return () => {
-      audio.removeEventListener("play", handlePlay);
-      audio.removeEventListener("pause", handlePause);
-      audio.pause();
-      audio.currentTime = 0;
-
-      if (audioRef.current === audio) {
-        audioRef.current = null;
+      if (audio) {
+        audio.pause();
       }
     };
   }, []);
@@ -70,12 +110,7 @@ export default function App() {
       delay: Math.random() * 5,
       opacity: Math.random() * 0.5 + 0.5,
       rotate: Math.random() * 360,
-      color:
-        index % 3 === 0
-          ? "#9ca3af"
-          : index % 2 === 0
-            ? "#ffffff"
-            : "#d4af37",
+      color: RAINBOW[index % RAINBOW.length],
     }));
 
     setConfetti(elements);
@@ -117,7 +152,7 @@ export default function App() {
     };
   }, [lightboxImage]);
 
-  const showPopup = (message, type = "success") => {
+  const showPopup = (message, type = "success", duration = 4000) => {
     window.clearTimeout(popupTimerRef.current);
 
     setPopup({
@@ -132,7 +167,7 @@ export default function App() {
         message: "",
         type: "info",
       });
-    }, 4000);
+    }, duration);
   };
 
   const dismissPopup = () => {
@@ -169,34 +204,73 @@ export default function App() {
     }));
   };
 
-  const openBook = async () => {
-    setBookOpen(true);
+  // Logs the real reason the <audio> element failed
+  const handleAudioError = () => {
+    const audio = audioRef.current;
+    const codes = {
+      1: "Loading was aborted",
+      2: "Network error",
+      3: "File could not be decoded (not a valid MP3?)",
+      4: "File not found or format not supported",
+    };
 
+    console.error(
+      `Audio failed to load: ${audio?.currentSrc || MUSIC_SRC} - ${
+        codes[audio?.error?.code] || "Unknown error"
+      }`,
+    );
+  };
+
+  // Tries to play and, on failure, tells the user the real reason
+  const tryPlayMusic = async (welcome = false) => {
     const audio = audioRef.current;
 
-    if (!audio) {
-      showPopup("Welcome to Esther's Birthday Celebration! ✨", "success");
-      return;
-    }
+    if (!audio) return;
 
     try {
+      // If an earlier load failed, force a fresh load before playing
+      if (audio.error) {
+        audio.load();
+      }
+
       await audio.play();
 
       showPopup(
-        "Welcome to Esther's Birthday Celebration! ✨",
-        "success",
+        welcome
+          ? "Welcome to Esther's Birthday Celebration! ✨"
+          : "Music playing ♪",
+        welcome ? "success" : "info",
       );
     } catch (error) {
-      console.error("Could not start music:", error);
+      console.error("Could not play music:", error.name, error.message);
+
+      if (error.name === "NotAllowedError") {
+        showPopup(
+          "Welcome! Tap the music button to play sound 🎵",
+          "info",
+        );
+        return;
+      }
+
+      // NotSupportedError or anything else: find out why
+      const reason = await diagnoseMusicFile();
 
       showPopup(
-        "Welcome! Tap the music button to play sound 🎵",
-        "info",
+        reason ||
+          "The music could not be played. Try a different MP3 file.",
+        "error",
+        9000,
       );
     }
   };
 
-  const toggleMusic = async () => {
+  const openBook = () => {
+    setBookOpen(true);
+    // Called straight from the click so the browser allows playback
+    tryPlayMusic(true);
+  };
+
+  const toggleMusic = () => {
     const audio = audioRef.current;
 
     if (!audio) return;
@@ -207,17 +281,7 @@ export default function App() {
       return;
     }
 
-    try {
-      await audio.play();
-      showPopup("Music playing ♪", "info");
-    } catch (error) {
-      console.error("Could not play music:", error);
-
-      showPopup(
-        "Could not play music. Please check that the music file is available.",
-        "error",
-      );
-    }
+    tryPlayMusic(false);
   };
 
   const closeBook = () => {
@@ -279,10 +343,12 @@ ${
 }
 Notes: ${formData.notes.trim() || "None"}
 
-Event Date: December 14th, 2026
-Time: 5:00 PM onwards
-Venue: To be communicated
-Dress Code: Grey and White
+Event Date: ${EVENT_DATE}
+Time: ${EVENT_TIME}
+Venue: ${VENUE}
+Dress Code: ${DRESS_CODE}
+Food & Drinks: ${FOOD_NOTE}
+Menu: ${window.location.origin}${MENU_URL}
     `.trim();
 
     setIsSubmitting(true);
@@ -302,8 +368,10 @@ Dress Code: Grey and White
           attendance: formData.attendance,
           guestCount: formData.attendance === "yes" ? guestCount : "",
           notes: formData.notes.trim(),
-          venue: "To be communicated",
-          dressCode: "Grey and White",
+          venue: VENUE,
+          time: EVENT_TIME,
+          dressCode: DRESS_CODE,
+          foodAndDrinks: FOOD_NOTE,
           message: emailBody,
         }),
       });
@@ -432,6 +500,17 @@ Dress Code: Grey and White
         }
       `}</style>
 
+      {/* Background music */}
+      <audio
+        ref={audioRef}
+        src={MUSIC_SRC}
+        loop
+        preload="auto"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onError={handleAudioError}
+      />
+
       {/* Popup notification */}
       {popup.show && (
         <div className="fixed left-1/2 top-4 z-[100] w-11/12 max-w-md -translate-x-1/2">
@@ -552,17 +631,33 @@ Dress Code: Grey and White
               <div className="absolute bottom-0 left-0 top-0 w-6 bg-gradient-to-r from-yellow-700 to-yellow-600" />
 
               <div className="relative z-10 pl-3">
+                {/* Cover video (falls back to the photo if it can't load) */}
                 <div className="relative mx-auto mb-6 h-44 w-44 overflow-hidden rounded-full border-4 border-yellow-600 shadow-xl sm:h-48 sm:w-48">
-                  {imageErrors["/images/LOVE.jpg"] ? (
-                    <div className="flex h-full w-full items-center justify-center bg-gray-600 text-6xl">
-                      👑
-                    </div>
+                  {imageErrors[VIDEO_SRC] ? (
+                    imageErrors[COVER_POSTER] ? (
+                      <div className="flex h-full w-full items-center justify-center bg-gray-600 text-6xl">
+                        👑
+                      </div>
+                    ) : (
+                      <img
+                        src={COVER_POSTER}
+                        alt="Esther"
+                        onError={() => handleImageError(COVER_POSTER)}
+                        className="h-full w-full object-cover"
+                      />
+                    )
                   ) : (
-                    <img
-                      src="/images/LOVE.jpg"
-                      alt="Esther"
-                      onError={() => handleImageError("/images/LOVE.jpg")}
-                      className="h-full w-full object-cover"
+                    <video
+                      src={VIDEO_SRC}
+                      poster={COVER_POSTER}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      preload="auto"
+                      aria-label="Video of Esther"
+                      onError={() => handleImageError(VIDEO_SRC)}
+                      className="pointer-events-none h-full w-full object-cover"
                     />
                   )}
                 </div>
@@ -579,9 +674,7 @@ Dress Code: Grey and White
                   Celebration
                 </div>
 
-                <p className="mb-6 text-lg text-white">
-                  December 14th, 2026
-                </p>
+                <p className="mb-6 text-lg text-white">{EVENT_DATE}</p>
 
                 <span className="inline-block rounded-full bg-yellow-600 px-6 py-3 font-sans font-semibold text-gray-900">
                   Tap to Open ✨
@@ -624,6 +717,7 @@ Dress Code: Grey and White
 
                 <div className="absolute bottom-0 right-0 top-0 hidden w-1 bg-gradient-to-b from-yellow-600 via-yellow-200 to-yellow-600 lg:block" />
 
+                {/* Photos (shown after the book is opened) */}
                 <div className="mb-6 grid grid-cols-2 gap-2 sm:mb-8 sm:grid-cols-3">
                   {IMAGES.map((image, index) => (
                     <button
@@ -658,13 +752,13 @@ Dress Code: Grey and White
 
                   <div className="space-y-3 font-sans text-sm leading-relaxed sm:text-base">
                     <p className="font-semibold text-yellow-400">
-                      December 14th, 2026
+                      {EVENT_DATE}
                     </p>
 
-                    <p>5:00 PM onwards</p>
+                    <p>{EVENT_TIME}</p>
 
                     <p>
-                      <strong>Venue:</strong> To be communicated
+                      <strong>Venue:</strong> {VENUE}
                     </p>
 
                     <div className="pt-2">
@@ -674,15 +768,53 @@ Dress Code: Grey and White
                         </span>
 
                         <span className="text-lg font-semibold sm:text-xl">
-                          Grey and White
+                          {DRESS_CODE}
                         </span>
 
                         <div
                           aria-hidden="true"
                           className="flex items-center gap-3"
                         >
-                          <span className="h-5 w-5 rounded-full border border-gray-500 bg-gray-500" />
-                          <span className="h-5 w-5 rounded-full border border-gray-300 bg-white" />
+                          {RAINBOW.map((color) => (
+                            <span
+                              key={color}
+                              className="h-5 w-5 rounded-full border border-white/70 shadow-sm"
+                              style={{ backgroundColor: color }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Menu */}
+                    <div className="pt-2">
+                      <div className="mx-auto max-w-sm rounded-xl border border-yellow-600 bg-white/5 px-6 py-5">
+                        <p className="mb-1 text-lg font-semibold text-yellow-400">
+                          Nayaab Menu
+                        </p>
+
+                        <p className="mb-4 text-sm text-gray-200">
+                          {FOOD_NOTE}. Have a look at the menu and pick
+                          your favourites.
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-center gap-3">
+                          <a
+                            href={MENU_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-full bg-yellow-600 px-5 py-2.5 text-sm font-semibold text-gray-900 transition-colors hover:bg-yellow-500 focus:outline-none focus:ring-2 focus:ring-yellow-300"
+                          >
+                            View Menu
+                          </a>
+
+                          <a
+                            href={MENU_URL}
+                            download="Nayaab-Menu.pdf"
+                            className="rounded-full border border-yellow-600 px-5 py-2.5 text-sm font-semibold text-yellow-400 transition-colors hover:bg-yellow-600/20 focus:outline-none focus:ring-2 focus:ring-yellow-300"
+                          >
+                            Download PDF
+                          </a>
                         </div>
                       </div>
                     </div>
